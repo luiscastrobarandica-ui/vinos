@@ -1,0 +1,72 @@
+# Publica la página de VinoLux en GitHub Pages cada vez que subes cambios.
+name: Publicar página
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar paquetes
+        run: npm ci
+
+      # La página vive en https://USUARIO.github.io/NOMBRE-DEL-REPO/
+      # así que le decimos a la app en qué carpeta va a estar.
+      - name: Ajustar la dirección de la página
+        env:
+          REPO: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            const repo = process.env.REPO;
+            const isUserSite = repo.toLowerCase() === (process.env.OWNER + '.github.io').toLowerCase();
+            cfg.expo.experiments = { ...(cfg.expo.experiments || {}), baseUrl: isUserSite ? '' : '/' + repo };
+            fs.writeFileSync('app.json', JSON.stringify(cfg, null, 2));
+            console.log('baseUrl =', cfg.expo.experiments.baseUrl || '/');
+          "
+
+      - name: Armar la página
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: npx expo export --platform web --output-dir dist
+
+      # Para que enlaces como /carrito funcionen al recargar la página
+      - name: Ajustes para GitHub Pages
+        run: |
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
